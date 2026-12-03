@@ -1,8 +1,9 @@
 # Reusable multi-architecture container image build — aret-infra#1.
 # Builds natively on GitHub's x86 (amd64) and ARM (arm64) runners, free for public repos,
 # instead of slow emulation. With `push: true`, pushes one multi-arch image to
-# ghcr.io/<owner>/<image> tagged `sha-<commit>` and, on the default branch, `latest`.
-# Without push, it only checks that the image builds (use on pull requests).
+# ghcr.io/<owner>/<image> tagged `sha-<commit>`, plus `latest` on the default branch or `pr-<number>`
+# for a pull request (to try it on a test machine). Without push, it only checks that the image
+# builds.
 #
 # Use from another repo (the calling workflow must grant `packages: write` to push):
 #   jobs:
@@ -123,6 +124,7 @@ jobs:
           tags: |
             type=sha,format=long
             type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=pr
 
       - name: Create multi-arch image
         working-directory: ${{ runner.temp }}/digests
