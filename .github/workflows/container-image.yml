@@ -3,7 +3,8 @@
 # instead of slow emulation. With `push: true`, pushes one multi-arch image to
 # ghcr.io/<owner>/<image> tagged `sha-<commit>`, plus `latest` on the default branch or `pr-<number>`
 # for a pull request (to try it on a test machine). Without push, it only checks that the image
-# builds.
+# builds. After each push, older images are deleted: the newest 3 tagged ones are kept (`latest` and
+# `pr-*` always), because private packages have only 500 MB of free storage.
 #
 # Use from another repo (the calling workflow must grant `packages: write` to push):
 #   jobs:
@@ -139,3 +140,15 @@ jobs:
         env:
           IMAGE: ghcr.io/${{ github.repository_owner }}/${{ inputs.image }}
         run: docker buildx imagetools inspect "$IMAGE:${{ steps.meta.outputs.version }}"
+
+      # After the new image is published, never before: a server must always find one. Keeps the
+      # newest 3 tagged images (rollback), `latest` and pull-request images; deletes the rest and
+      # untagged leftovers (a re-published pr-<n> tag leaves its old image untagged). Multi-arch
+      # aware: it never deletes the platform parts of an image it keeps.
+      - name: Delete older images
+        uses: dataaxiom/ghcr-cleanup-action@d52806a0dc70b430571a37da1fde39733ffd640f # v1.2.2
+        with:
+          package: ${{ inputs.image }}
+          keep-n-tagged: 3
+          exclude-tags: latest,pr-*
+          delete-untagged: true
