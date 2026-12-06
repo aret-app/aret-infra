@@ -6,11 +6,14 @@
 #
 #   <maps folder>/italy.pmtiles                   the basemap, served by places-svc
 #   <maps folder>/routing/valhalla_tiles.tar      Valhalla's routing graph (ARET_ROUTING_DIR)
+#   <maps folder>/routing/admins.sqlite           the boundaries it was built with (without them,
+#                                                 Valhalla's image starts a rebuild)
 #   <maps folder>/VERSION                         the release in use
 #
-# Parts are joined and every file checked against the release's SHA256SUMS before anything is
-# replaced; a failed or interrupted run leaves the files in use untouched. Already up to date:
-# nothing downloaded. Afterwards restart the services that read them:
+# Files that already match the release's SHA256SUMS aren't downloaded again; the others are, parts
+# joined. Everything is checked before anything is replaced: a failed or interrupted run leaves the
+# files in use untouched. Already up to date: nothing downloaded. Afterwards restart the services
+# that read them:
 #   docker compose restart routing places
 set -euo pipefail
 
@@ -39,20 +42,38 @@ fi
 work="$(mktemp -d "$maps/.download-XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 echo "fetch-maps: downloading $tag"
-for url in $urls; do
-  fetch -sS -o "$work/$(basename "$url")" "$url"
-done
-for name in italy.pmtiles valhalla_tiles.tar; do
-  if compgen -G "$work/$name.part-*" >/dev/null; then
+url_of() { local url; for url in $urls; do [[ "$(basename "$url")" == "$1" ]] && echo "$url"; done; true; }
+in_use() { if [[ "$1" == italy.pmtiles ]]; then echo "$maps/$1"; else echo "$maps/routing/$1"; fi; }
+sums="$(url_of SHA256SUMS)"
+[[ -n "$sums" ]] || fail "$tag has no SHA256SUMS"
+fetch -sS -o "$work/SHA256SUMS" "$sums"
+while read -r sum name; do
+  current="$(in_use "$name")"
+  if [[ -f "$current" && "$(sha256sum "$current" | cut -d' ' -f1)" == "$sum" ]]; then
+    ln "$current" "$work/$name"   # the same file: no download
+    echo "fetch-maps: $name unchanged"
+    continue
+  fi
+  whole="$(url_of "$name")"
+  if [[ -n "$whole" ]]; then
+    fetch -sS -o "$work/$name" "$whole"
+  else
+    for url in $urls; do
+      if [[ "$(basename "$url")" == "$name".part-* ]]; then fetch -sS -o "$work/$(basename "$url")" "$url"; fi
+    done
+    compgen -G "$work/$name.part-*" >/dev/null || fail "$tag has no $name"
     cat "$work/$name".part-* > "$work/$name"
     rm "$work/$name".part-*
   fi
+done < "$work/SHA256SUMS"
+for name in italy.pmtiles valhalla_tiles.tar; do
   [[ -s "$work/$name" ]] || fail "$tag has no $name"
 done
 (cd "$work" && sha256sum --check --quiet SHA256SUMS) || fail "$tag: checksums don't match"
 
-mv "$work/italy.pmtiles" "$maps/italy.pmtiles"
-mv "$work/valhalla_tiles.tar" "$maps/routing/valhalla_tiles.tar"
+while read -r _ name; do
+  mv "$work/$name" "$(in_use "$name")"
+done < "$work/SHA256SUMS"
 echo "$tag" > "$maps/VERSION"
 echo "fetch-maps: now $tag ($(du -sh "$maps" --exclude='.download-*' | cut -f1));" \
   "restart the services that read it: docker compose restart routing places"

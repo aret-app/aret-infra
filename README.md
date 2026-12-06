@@ -109,7 +109,8 @@ docker compose up -d
 ## Maps
 [`server/fetch-maps.sh`](server/fetch-maps.sh) `<maps folder>` downloads the newest all-of-Italy release of
 aret-maps (`italy-YYYY-MM-DD`, built monthly on GitHub; nothing is built on a server): the basemap
-`italy.pmtiles` and Valhalla's graph `routing/valhalla_tiles.tar`, ~4 GB. It joins the parts, checks every
-file against the release's `SHA256SUMS`, and replaces the files in use only when all is complete. Already up
-to date: nothing is downloaded. Then `docker compose restart routing places` (aret-backend README, "Maps").
+`italy.pmtiles` and Valhalla's graph `routing/valhalla_tiles.tar` with its `admins.sqlite`, ~4 GB. Files that
+already match the release's `SHA256SUMS` aren't downloaded again; the others are, parts joined. Everything is
+checked before the files in use are replaced, only when all is complete. Already up to date: nothing is
+downloaded. Then `docker compose restart routing places` (aret-backend README, "Maps").
 Needs `curl` and `python3`.
