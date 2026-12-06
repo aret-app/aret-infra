@@ -58,3 +58,11 @@ as root, after adding your SSH key: `sudo bash server/harden.sh <your-user>`. Sa
 - **Docker logs:** capped at 20 MB × 5 per container (left alone if `/etc/docker/daemon.json` exists).
 
 Docker publishes ports **past** ufw: keep every port in `compose.yaml` bound to `127.0.0.1`, as it is.
+
+## Maps
+[`server/fetch-maps.sh`](server/fetch-maps.sh) `<maps folder>` downloads the newest all-of-Italy release of
+aret-maps (`italy-YYYY-MM-DD`, built monthly on GitHub; nothing is built on a server): the basemap
+`italy.pmtiles` and Valhalla's graph `routing/valhalla_tiles.tar`, ~4 GB. It joins the parts, checks every
+file against the release's `SHA256SUMS`, and replaces the files in use only when all is complete. Already up
+to date: nothing is downloaded. Then `docker compose restart routing places` (aret-backend README, "Maps").
+Needs `curl` and `python3`.

@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Downloads the newest all-of-Italy maps release of aret-maps (`italy-YYYY-MM-DD`, built monthly on
+# GitHub; nothing is built here) into a maps folder (README, "Maps"):
+#
+#   server/fetch-maps.sh <maps folder>
+#
+#   <maps folder>/italy.pmtiles                   the basemap, served by places-svc
+#   <maps folder>/routing/valhalla_tiles.tar      Valhalla's routing graph (ARET_ROUTING_DIR)
+#   <maps folder>/VERSION                         the release in use
+#
+# Parts are joined and every file checked against the release's SHA256SUMS before anything is
+# replaced; a failed or interrupted run leaves the files in use untouched. Already up to date:
+# nothing downloaded. Afterwards restart the services that read them:
+#   docker compose restart routing places
+set -euo pipefail
+
+maps="${1:?usage: fetch-maps.sh <maps folder>}"
+repo="aret-app/aret-maps"
+fail() { echo "fetch-maps: $*" >&2; exit 1; }
+fetch() { curl -fL --retry 5 --retry-all-errors --retry-delay 30 --connect-timeout 30 "$@"; }
+
+mkdir -p "$maps/routing"
+releases="$(fetch -sS "https://api.github.com/repos/$repo/releases?per_page=30")"
+read -r tag urls < <(python3 -c '
+import json, sys
+releases = [r for r in json.load(sys.stdin) if r["tag_name"].startswith("italy-") and not r["draft"]]
+if not releases:
+    sys.exit("no italy-* release yet")
+newest = max(releases, key=lambda r: r["tag_name"])
+print(newest["tag_name"], " ".join(a["browser_download_url"] for a in newest["assets"]))
+' <<<"$releases") || fail "no all-of-Italy release found in $repo"
+
+if [[ "$(cat "$maps/VERSION" 2>/dev/null)" == "$tag" ]]; then
+  echo "fetch-maps: already $tag"
+  exit 0
+fi
+
+# On the same disk as the maps, so the final moves are instant renames
+work="$(mktemp -d "$maps/.download-XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+echo "fetch-maps: downloading $tag"
+for url in $urls; do
+  fetch -sS -o "$work/$(basename "$url")" "$url"
+done
+for name in italy.pmtiles valhalla_tiles.tar; do
+  if compgen -G "$work/$name.part-*" >/dev/null; then
+    cat "$work/$name".part-* > "$work/$name"
+    rm "$work/$name".part-*
+  fi
+  [[ -s "$work/$name" ]] || fail "$tag has no $name"
+done
+(cd "$work" && sha256sum --check --quiet SHA256SUMS) || fail "$tag: checksums don't match"
+
+mv "$work/italy.pmtiles" "$maps/italy.pmtiles"
+mv "$work/valhalla_tiles.tar" "$maps/routing/valhalla_tiles.tar"
+echo "$tag" > "$maps/VERSION"
+echo "fetch-maps: now $tag ($(du -sh "$maps" --exclude='.download-*' | cut -f1));" \
+  "restart the services that read it: docker compose restart routing places"
