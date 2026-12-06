@@ -145,6 +145,9 @@ jobs:
       # newest 3 tagged images (rollback), `latest` and pull-request images; deletes the rest and
       # untagged leftovers (a re-published pr-<n> tag leaves its old image untagged). Multi-arch
       # aware: it never deletes the platform parts of an image it keeps.
+      # Nothing younger than an hour: another build of the same image (a pull request beside main)
+      # pushes its platform parts untagged minutes before tagging them, and deleting them made
+      # its publish fail with "not found" (aret-backend, 2026-12-05).
       - name: Delete older images
         uses: dataaxiom/ghcr-cleanup-action@d52806a0dc70b430571a37da1fde39733ffd640f # v1.2.2
         with:
@@ -152,3 +155,4 @@ jobs:
           keep-n-tagged: 3
           exclude-tags: latest,pr-*
           delete-untagged: true
+          older-than: 1 hour
