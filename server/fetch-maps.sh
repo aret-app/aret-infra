@@ -72,7 +72,8 @@ done
 (cd "$work" && sha256sum --check --quiet SHA256SUMS) || fail "$tag: checksums don't match"
 
 while read -r _ name; do
-  mv "$work/$name" "$(in_use "$name")"
+  # An unchanged file is a link to the one in use: nothing to replace
+  [[ "$work/$name" -ef "$(in_use "$name")" ]] || mv "$work/$name" "$(in_use "$name")"
 done < "$work/SHA256SUMS"
 echo "$tag" > "$maps/VERSION"
 echo "fetch-maps: now $tag ($(du -sh "$maps" --exclude='.download-*' | cut -f1));" \
