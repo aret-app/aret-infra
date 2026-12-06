@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# One-time hardening of an Aret server (Debian 13 or Ubuntu 24.04), run as root by its admin:
+#
+#   sudo bash server/harden.sh <admin-user>
+#
+# - Firewall: nothing comes in but SSH (rate-limited). The app needs no open port: the Cloudflare
+#   tunnel (aret-backend compose.yaml, profile `tunnel`) dials out.
+# - SSH: keys only, no root login, only <admin-user>. It refuses to run until that user has a key
+#   and can sudo, so it can't lock you out.
+# - Security updates install by themselves; when one needs a reboot it happens at 04:30 (the stack
+#   comes back by itself: every service has `restart: unless-stopped`).
+# - Docker's logs are capped (20 MB × 5 per container) if Docker has no log settings yet.
+#
+# Docker publishes ports past ufw: keep every port in compose.yaml on 127.0.0.1, as it is.
+# Safe to run again.
+set -euo pipefail
+
+user="${1:?usage: sudo bash server/harden.sh <admin-user>}"
+[[ $EUID -eq 0 ]] || { echo "Run it as root: sudo bash $0 $user" >&2; exit 1; }
+home="$(getent passwd "$user" | cut -d: -f6)" || { echo "No user $user" >&2; exit 1; }
+if [[ ! -s "$home/.ssh/authorized_keys" ]]; then
+  echo "$user has no SSH key in $home/.ssh/authorized_keys: add one first (ssh-copy-id), or" >&2
+  echo "turning passwords off would lock you out." >&2
+  exit 1
+fi
+if ! id -nG "$user" | tr ' ' '\n' | grep -qx -e sudo -e wheel; then
+  echo "$user can't sudo: with root login off nobody could administer the server." >&2
+  exit 1
+fi
+
+echo "==> Packages"
+apt-get update -q
+DEBIAN_FRONTEND=noninteractive apt-get install -y -q ufw unattended-upgrades
+
+echo "==> Firewall: deny incoming, SSH rate-limited"
+ufw default deny incoming
+ufw default allow outgoing
+ufw limit 22/tcp comment 'SSH (6 tries in 30 s per address)'
+ufw --force enable
+
+echo "==> SSH: keys only, no root, only $user"
+cat > /etc/ssh/sshd_config.d/10-aret.conf <<EOF
+# server/harden.sh (aret-infra)
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+AllowUsers $user
+EOF
+sshd -t
+systemctl reload ssh
+
+echo "==> Automatic security updates, reboot at 04:30 when needed"
+cat > /etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+EOF
+cat > /etc/apt/apt.conf.d/52aret-upgrades <<'EOF'
+// server/harden.sh (aret-infra)
+Unattended-Upgrade::Automatic-Reboot "true";
+Unattended-Upgrade::Automatic-Reboot-Time "04:30";
+EOF
+
+if [[ -e /etc/docker/daemon.json ]]; then
+  echo "==> Docker already has /etc/docker/daemon.json: check it caps logs (log-opts max-size)"
+else
+  echo "==> Docker logs: 20 MB × 5 per container"
+  mkdir -p /etc/docker
+  cat > /etc/docker/daemon.json <<'EOF'
+{
+  "log-opts": { "max-size": "20m", "max-file": "5" }
+}
+EOF
+  if systemctl is-active -q docker; then systemctl restart docker; fi
+fi
+
+echo
+echo "Done. Before closing this session, check from another terminal that you can still log in:"
+echo "  ssh $user@<server>"
+ufw status verbose

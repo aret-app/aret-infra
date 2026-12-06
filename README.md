@@ -44,3 +44,17 @@ Check names appear as `rust / fmt`, `rust / clippy`, `rust / test`, `rust / carg
 `images (…) / build (amd64|arm64)`; the Rust ones are required in each repo's `protect-main` ruleset.
 
 Dependabot keeps the actions used here up to date ([`.github/dependabot.yml`](.github/dependabot.yml)).
+
+## Server hardening
+[`server/harden.sh`](server/harden.sh): run **once** on a new Aret server (Debian 13 or Ubuntu 24.04),
+as root, after adding your SSH key: `sudo bash server/harden.sh <your-user>`. Safe to run again.
+
+- **Firewall (ufw):** nothing comes in but SSH, rate-limited. The app needs no open port: the Cloudflare
+  tunnel (aret-backend `compose.yaml`, profile `tunnel`) dials out.
+- **SSH:** keys only, no root login, only your user. The script refuses to run until your user has a key
+  and can `sudo`, so it can't lock you out. Check a new login works before closing your session.
+- **Updates:** security updates install by themselves; a reboot they need happens at 04:30, and the
+  stack comes back by itself (`restart: unless-stopped`).
+- **Docker logs:** capped at 20 MB × 5 per container (left alone if `/etc/docker/daemon.json` exists).
+
+Docker publishes ports **past** ufw: keep every port in `compose.yaml` bound to `127.0.0.1`, as it is.
