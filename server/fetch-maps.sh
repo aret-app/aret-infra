@@ -66,7 +66,8 @@ while read -r sum name; do
     rm "$work/$name".part-*
   fi
 done < "$work/SHA256SUMS"
-for name in italy.pmtiles valhalla_tiles.tar; do
+# All three, or Valhalla would start rebuilding the graph on the server
+for name in italy.pmtiles valhalla_tiles.tar admins.sqlite; do
   [[ -s "$work/$name" ]] || fail "$tag has no $name"
 done
 (cd "$work" && sha256sum --check --quiet SHA256SUMS) || fail "$tag: checksums don't match"
