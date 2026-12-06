@@ -59,6 +59,53 @@ as root, after adding your SSH key: `sudo bash server/harden.sh <your-user>`. Sa
 
 Docker publishes ports **past** ufw: keep every port in `compose.yaml` bound to `127.0.0.1`, as it is.
 
+## Backups
+[`server/backup.sh`](server/backup.sh) saves what can't be rebuilt: the whole database (accounts, tracks,
+identity-svc; `pg_dumpall`, gzipped, checked to be complete), `.env`, the login-signing keys
+(`dev/secrets`) and the server's own untracked files (`.git/info/exclude`). The catalogue, weather cache,
+routing graph and monitoring history come back by themselves. It keeps the newest 14 nights.
+
+The backups must go to **another disk** than the data. Create the marker once, on that disk: the script
+refuses to run without it, so an unmounted disk never sends a backup onto the system disk.
+
+```bash
+sudo install -d -o <user> -m 700 /srv/backup/aret && touch /srv/backup/aret/.aret-backup
+```
+
+Every night at 03:30, as the user that runs the stack (`/etc/systemd/system/aret-backup.service` and
+`.timer`):
+
+```ini
+[Unit]
+Description=Aret backup
+RequiresMountsFor=/srv/backup
+[Service]
+Type=oneshot
+User=<user>
+ExecStart=/home/<user>/aret-infra/server/backup.sh /home/<user>/aret-backend /srv/backup/aret
+```
+```ini
+[Unit]
+Description=Aret backup, nightly
+[Timer]
+OnCalendar=*-*-* 03:30
+Persistent=true
+[Install]
+WantedBy=timers.target
+```
+Then `sudo systemctl enable --now aret-backup.timer`. A missed night (machine off) runs at the next
+start; `journalctl -u aret-backup` shows every run.
+
+**Restore**, on a new machine with the stack's files: put back `.env` (from `files/env`) and
+`dev/secrets` (`tar -xzf files/secrets.tgz`), start the database alone, load the dump, then the rest.
+`role "postgres" already exists` is the one expected error.
+
+```bash
+docker compose up -d postgres
+zcat aret-YYYY-MM-DD/postgres.sql.gz | docker compose exec -T postgres psql -U postgres -q -f -
+docker compose up -d
+```
+
 ## Maps
 [`server/fetch-maps.sh`](server/fetch-maps.sh) `<maps folder>` downloads the newest all-of-Italy release of
 aret-maps (`italy-YYYY-MM-DD`, built monthly on GitHub; nothing is built on a server): the basemap
