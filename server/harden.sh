@@ -10,6 +10,9 @@
 # - Security updates install by themselves; when one needs a reboot it happens at 04:30 (the stack
 #   comes back by itself: every service has `restart: unless-stopped`).
 # - Docker's logs are capped (20 MB × 5 per container) if Docker has no log settings yet.
+# - 2 GB of swap, if the server has none: a memory peak (places-svc building the trail network of
+#   all of Italy on 4 GB) then slows things down instead of Linux killing Postgres. Swappiness 10:
+#   used only under pressure.
 #
 # Docker publishes ports past ufw: keep every port in compose.yaml on 127.0.0.1, as it is.
 # Safe to run again.
@@ -73,6 +76,20 @@ else
 EOF
   if systemctl is-active -q docker; then systemctl restart docker; fi
 fi
+
+if [[ -n "$(swapon --show --noheadings)" ]]; then
+  echo "==> Swap already on: left as it is"
+  swapon --show
+else
+  echo "==> Swap: 2 GB in /swapfile, swappiness 10"
+  fallocate -l 2G /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=2048
+  chmod 600 /swapfile
+  mkswap /swapfile
+  swapon /swapfile
+  grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+echo 'vm.swappiness = 10' > /etc/sysctl.d/90-aret-swap.conf
+sysctl -q -p /etc/sysctl.d/90-aret-swap.conf
 
 echo
 echo "Done. Before closing this session, check from another terminal that you can still log in:"
