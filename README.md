@@ -56,6 +56,8 @@ as root, after adding your SSH key: `sudo bash server/harden.sh <your-user>`. Sa
 - **Updates:** security updates install by themselves; a reboot they need happens at 04:30, and the
   stack comes back by itself (`restart: unless-stopped`).
 - **Docker logs:** capped at 20 MB × 5 per container (left alone if `/etc/docker/daemon.json` exists).
+- **Swap:** 2 GB in `/swapfile` if the server has none, swappiness 10. A safety net for memory peaks on
+  4 GB (places-svc building the trail network of all of Italy): slower instead of a killed Postgres.
 
 Docker publishes ports **past** ufw: keep every port in `compose.yaml` bound to `127.0.0.1`, as it is.
 
