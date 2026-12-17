@@ -8,9 +8,10 @@
 #                       routing/valhalla_tiles.tar        Valhalla's routing graph
 #                       routing/admins.sqlite             the boundaries it was built with (without
 #                                                         them, Valhalla's image starts a rebuild)
-#   routes-* (weekly)   routes.pmtiles, terrain.pmtiles   route and relief tiles
+#   routes-* (weekly)   routes.pmtiles                    route tiles
 #                       catalogue/                        routes and places for places-svc
-#   RELEASE-italy, RELEASE-routes                         the releases in use
+#   terrain-* (rarely)  terrain.pmtiles                   relief tiles, elevation of planned routes
+#   RELEASE-italy, RELEASE-routes, RELEASE-terrain        the releases in use
 #
 # Files that already match a release's SHA256SUMS aren't downloaded again; the others are, parts
 # joined. Everything is checked before anything is replaced: a failed or interrupted run leaves the
@@ -101,7 +102,9 @@ print(newest["tag_name"], " ".join(a["browser_download_url"] for a in newest["as
 
 # All three, or Valhalla would start rebuilding the graph on the server
 fetch_release italy italy.pmtiles valhalla_tiles.tar admins.sqlite
-fetch_release routes routes.pmtiles terrain.pmtiles version.json routes.geojson.gz places.geojson.gz
+fetch_release routes routes.pmtiles version.json routes.geojson.gz places.geojson.gz
+# After routes: routes releases before aret-maps#27 also carried a (pilot) terrain.pmtiles
+fetch_release terrain terrain.pmtiles
 
 if (( ${#restart[@]} )); then
   echo "fetch-maps: $(du -sh "$maps" --exclude='.download-*' | cut -f1) in $maps;" \
