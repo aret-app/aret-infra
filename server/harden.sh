@@ -13,6 +13,8 @@
 # - 2 GB of swap, if the server has none: a memory peak (places-svc building the trail network of
 #   all of Italy on 4 GB) then slows things down instead of Linux killing Postgres. Swappiness 10:
 #   used only under pressure.
+# - A weekly security scan (server/trivy-scan.sh, Sunday 04:00) of the running images and the
+#   server's packages; README, "Server scan" for its GitHub issue.
 #
 # Docker publishes ports past ufw: keep every port in compose.yaml on 127.0.0.1, as it is.
 # Safe to run again.
@@ -33,7 +35,7 @@ fi
 
 echo "==> Packages"
 apt-get update -q
-DEBIAN_FRONTEND=noninteractive apt-get install -y -q ufw unattended-upgrades
+DEBIAN_FRONTEND=noninteractive apt-get install -y -q ufw unattended-upgrades jq curl
 
 echo "==> Firewall: deny incoming, SSH rate-limited"
 ufw default deny incoming
@@ -90,6 +92,38 @@ else
 fi
 echo 'vm.swappiness = 10' > /etc/sysctl.d/90-aret-swap.conf
 sysctl -q -p /etc/sysctl.d/90-aret-swap.conf
+
+echo "==> Weekly security scan: aret-trivy-scan.timer (Sunday 04:00)"
+install -m 755 "$(dirname "$0")/trivy-scan.sh" /usr/local/sbin/aret-trivy-scan
+cat > /etc/systemd/system/aret-trivy-scan.service <<'UNIT'
+# server/harden.sh (aret-infra)
+[Unit]
+Description=Aret security scan (Trivy): running images and server packages
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/aret-trivy-scan
+Nice=19
+IOSchedulingClass=idle
+UNIT
+cat > /etc/systemd/system/aret-trivy-scan.timer <<'UNIT'
+# server/harden.sh (aret-infra)
+[Unit]
+Description=Weekly Aret security scan
+
+[Timer]
+OnCalendar=Sun 04:00
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now aret-trivy-scan.timer
+[[ -s /etc/aret/github-issues-token ]] || echo "    No GitHub token yet: reports stay in /var/log/aret/trivy.txt (README, \"Server scan\")"
 
 echo
 echo "Done. Before closing this session, check from another terminal that you can still log in:"

@@ -52,6 +52,27 @@ packages (OSV-Scanner) and the container images `compose.yaml` runs (Trivy, HIGH
 keeps **one issue** labelled `security` open while anything is found, comments when the findings change,
 and closes it when an audit finds nothing. Dependabot alerts and security-fix PRs are on for every repo.
 
+## Server scan
+`server/harden.sh` installs [`server/trivy-scan.sh`](server/trivy-scan.sh) as `/usr/local/sbin/aret-trivy-scan`
+with a weekly timer (Sunday 04:00). Trivy checks the images of the running containers (what really runs,
+even if it lags behind `main`) and the server's own packages for HIGH/CRITICAL vulnerabilities with a fix,
+capped at 1 GB of memory and one CPU at the lowest priority. The full report: `sudo cat /var/log/aret/trivy.txt`.
+
+To get a GitHub issue **"Server scan: production"** (label `security`) in this repository while anything is
+found, closed by itself when a scan finds nothing:
+
+1. GitHub → Settings → Developer settings → Fine-grained tokens → *Generate new token*: resource owner
+   `aret-app`, **only** the repository `aret-infra`, permission **Issues: Read and write**, expiry 1 year.
+2. On the server, type it in (it isn't shown or kept in the shell history):
+   ```bash
+   sudo bash -c 'umask 077; mkdir -p /etc/aret; read -rsp "Token: " t; echo; printf %s "$t" > /etc/aret/github-issues-token'
+   ```
+3. Try it: `sudo /usr/local/sbin/aret-trivy-scan`.
+
+This repository is public, so the issue gives only **counts** per image and for the server's packages,
+never which packages are vulnerable: those stay in the report on the server. When the token expires the
+issue stops updating: make a new one the same way.
+
 ## Server hardening
 [`server/harden.sh`](server/harden.sh): run **once** on a new Aret server (Debian 13 or Ubuntu 24.04),
 as root, after adding your SSH key: `sudo bash server/harden.sh <your-user>`. Safe to run again.
@@ -65,6 +86,7 @@ as root, after adding your SSH key: `sudo bash server/harden.sh <your-user>`. Sa
 - **Docker logs:** capped at 20 MB × 5 per container (left alone if `/etc/docker/daemon.json` exists).
 - **Swap:** 2 GB in `/swapfile` if the server has none, swappiness 10. A safety net for memory peaks on
   4 GB (places-svc building the trail network of all of Italy): slower instead of a killed Postgres.
+- **Security scan:** weekly, see *Server scan*.
 
 Docker publishes ports **past** ufw: keep every port in `compose.yaml` bound to `127.0.0.1`, as it is.
 
