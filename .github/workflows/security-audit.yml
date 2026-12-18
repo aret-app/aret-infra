@@ -6,7 +6,8 @@
 #                            requests, but an advisory published later only shows up here.
 #   Dart (pubspec.lock)      OSV-Scanner: the OSV database (GitHub advisories and more) for the
 #                            app's packages
-#   Container images         Trivy, HIGH and CRITICAL with a fix available, for the third-party
+#   Container images         Trivy, HIGH and CRITICAL with a fix available (minus what the repo's
+#                            .trivyignore.yaml accepts until its expired_at), for the third-party
 #   (compose.yaml)           images compose.yaml runs, and the images the caller builds itself
 #                            (input `build`: their Docker build folders, built here and scanned)
 #
@@ -90,12 +91,15 @@ jobs:
             echo "audit/$(basename "$folder")" >> images.list
           done
           echo "Images:"; cat images.list
+          # Findings the repo accepts until a date (.trivyignore.yaml, each entry with expired_at)
+          ignore=""
+          [[ -f .trivyignore.yaml ]] && ignore="--ignorefile /src/.trivyignore.yaml"
           failed=0
           echo "| Image | HIGH | CRITICAL |" > images-summary.md
           echo "|---|---|---|" >> images-summary.md
           for image in $(cat images.list); do
-            if docker run --rm -v "$HOME/.cache/trivy:/root/.cache/trivy" \
-                -v /var/run/docker.sock:/var/run/docker.sock:ro "$TRIVY_IMAGE" image --quiet \
+            if docker run --rm -v "$HOME/.cache/trivy:/root/.cache/trivy" -v "$PWD:/src:ro" \
+                -v /var/run/docker.sock:/var/run/docker.sock:ro "$TRIVY_IMAGE" image --quiet $ignore \
                 --db-repository mirror.gcr.io/aquasec/trivy-db,ghcr.io/aquasecurity/trivy-db \
                 --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --format json "$image" > image.json; then
               high=$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "HIGH")] | length' image.json)
