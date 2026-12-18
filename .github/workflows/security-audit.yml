@@ -79,14 +79,27 @@ jobs:
           } | sort -u > images.list
           echo "Images:"; cat images.list
           failed=0
+          echo "| Image | HIGH | CRITICAL |" > images-summary.md
+          echo "|---|---|---|" >> images-summary.md
           for image in $(cat images.list); do
-            echo "== $image" >> images.txt
-            docker run --rm -v "$HOME/.cache/trivy:/root/.cache/trivy" "$TRIVY_IMAGE" image --quiet \
-              --db-repository mirror.gcr.io/aquasec/trivy-db,ghcr.io/aquasecurity/trivy-db \
-              --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
-              --format table "$image" >> images.txt 2>&1 || failed=1
+            if docker run --rm -v "$HOME/.cache/trivy:/root/.cache/trivy" "$TRIVY_IMAGE" image --quiet \
+                --db-repository mirror.gcr.io/aquasec/trivy-db,ghcr.io/aquasecurity/trivy-db \
+                --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --format json "$image" > image.json; then
+              high=$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "HIGH")] | length' image.json)
+              critical=$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL")] | length' image.json)
+              echo "| \`$image\` | $high | $critical |" >> images-summary.md
+              if (( high + critical > 0 )); then
+                failed=1
+                echo "== $image" >> images.txt
+                # One line per vulnerability and package: severity, id, package installed → fixed
+                jq -r '[.Results[]?.Vulnerabilities[]? | "\(.Severity) \(.VulnerabilityID) \(.PkgName) \(.InstalledVersion) → \(.FixedVersion)"] | unique[]' image.json >> images.txt
+              fi
+            else
+              echo "| \`$image\` | scan failed | |" >> images-summary.md
+              failed=1
+            fi
           done
-          cat images.txt
+          cat images-summary.md images.txt 2>/dev/null
           exit "$failed"
 
       - name: Open, update or close the issue
@@ -115,7 +128,15 @@ jobs:
             echo
             if [[ "$RUST" == failure ]]; then section "Rust crates (cargo-deny)" rust.txt; fi
             if [[ "$DART" == failure ]]; then section "Dart packages (OSV-Scanner)" dart.txt; fi
-            if [[ "$IMAGES" == failure ]]; then section "Container images (Trivy: HIGH/CRITICAL with a fix)" images.txt; fi
+            if [[ "$IMAGES" == failure ]]; then
+              echo "### Container images (Trivy: HIGH/CRITICAL with a fix available)"
+              cat images-summary.md
+              echo
+              echo "<details><summary>Each vulnerability</summary>"
+              echo
+              section "By image" images.txt
+              echo "</details>"
+            fi
           } > findings.md
           { cat findings.md; echo; echo "Latest audit: $run"; } > body.md
           if [[ -z "$open" ]]; then

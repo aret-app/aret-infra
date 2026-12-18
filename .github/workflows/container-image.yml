@@ -4,7 +4,7 @@
 # ghcr.io/<owner>/<image> tagged `sha-<commit>`, plus `latest` on the default branch or `pr-<number>`
 # for a pull request (to try it on a test machine). Without push, it only checks that the image
 # builds. After each push, older images are deleted: the newest 3 tagged ones are kept (`latest` and
-# `pr-*` always), because private packages have only 500 MB of free storage.
+# `pr-*` always), to keep the registry tidy (the images are public since 2026-12-18).
 #
 # Use from another repo (the calling workflow must grant `packages: write` to push):
 #   jobs:
