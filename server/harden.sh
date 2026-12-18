@@ -13,6 +13,9 @@
 # - 2 GB of swap, if the server has none: a memory peak (places-svc building the trail network of
 #   all of Italy on 4 GB) then slows things down instead of Linux killing Postgres. Swappiness 10:
 #   used only under pressure.
+# - A weekly refresh (server/refresh-images.sh, Sunday 03:30) of the images the server builds itself
+#   (Postgres, NATS, Mailpit, Valhalla) with their distribution's latest security fixes, for the
+#   aret-backend clone in /opt/aret-backend.
 # - A weekly security scan (server/trivy-scan.sh, Sunday 04:00) of the running images and the
 #   server's packages; README, "Server scan" for its GitHub issue.
 #
@@ -92,6 +95,37 @@ else
 fi
 echo 'vm.swappiness = 10' > /etc/sysctl.d/90-aret-swap.conf
 sysctl -q -p /etc/sysctl.d/90-aret-swap.conf
+
+echo "==> Weekly image refresh: aret-refresh-images.timer (Sunday 03:30)"
+install -m 755 "$(dirname "$0")/refresh-images.sh" /usr/local/sbin/aret-refresh-images
+cat > /etc/systemd/system/aret-refresh-images.service <<'UNIT'
+# server/harden.sh (aret-infra)
+[Unit]
+Description=Aret: rebuild the images built on this server with the latest security fixes
+After=docker.service
+Requires=docker.service
+ConditionPathExists=/opt/aret-backend/compose.yaml
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/aret-refresh-images /opt/aret-backend
+Nice=19
+IOSchedulingClass=idle
+UNIT
+cat > /etc/systemd/system/aret-refresh-images.timer <<'UNIT'
+# server/harden.sh (aret-infra)
+[Unit]
+Description=Weekly Aret image refresh, before the security scan
+
+[Timer]
+OnCalendar=Sun 03:30
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now aret-refresh-images.timer
 
 echo "==> Weekly security scan: aret-trivy-scan.timer (Sunday 04:00)"
 install -m 755 "$(dirname "$0")/trivy-scan.sh" /usr/local/sbin/aret-trivy-scan

@@ -95,6 +95,16 @@ sudo bash -c 'umask 077; mkdir -p /etc/aret; read -rsp "Token: " t; echo; printf
 ```
 Docker's login is made in a throwaway folder for the pulls only, so no credential stays in Docker's config.
 
+## Image refresh
+The images an Aret server builds itself (aret-backend `compose.prod.yaml`: Postgres, NATS, Mailpit, Valhalla)
+only add their distribution's packages to an official image. [`server/refresh-images.sh`](server/refresh-images.sh),
+installed by `harden.sh` with a weekly timer (Sunday 03:30, before the scan), rebuilds them from fresh bases
+with the latest security fixes (PostgreSQL's minor releases too) and restarts only those whose packages
+changed (Postgres: ~10 s at night). Nothing comes from ghcr.io/aret-app. By hand, and its log:
+```bash
+sudo systemctl start aret-refresh-images && sudo journalctl -u aret-refresh-images
+```
+
 ## Server hardening
 [`server/harden.sh`](server/harden.sh): run **once** on a new Aret server (Debian 13 or Ubuntu 24.04),
 as root, after adding your SSH key: `sudo bash server/harden.sh <your-user>`. Safe to run again.
