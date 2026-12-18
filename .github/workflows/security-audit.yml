@@ -1,0 +1,131 @@
+# Reusable daily security audit for Aret repositories: known vulnerabilities in what main ships, as
+# one GitHub issue (label `security`) that stays open, updated, until an audit finds nothing.
+#
+#   Rust (Cargo.lock)        cargo-deny advisories with the repo's deny.toml: RustSec (vulnerable,
+#                            unmaintained, unsound) and yanked crates. CI checks the same on pull
+#                            requests, but an advisory published later only shows up here.
+#   Dart (pubspec.lock)      OSV-Scanner: the OSV database (GitHub advisories and more) for the
+#                            app's packages
+#   Container images         Trivy, HIGH and CRITICAL with a fix available, for the third-party
+#   (compose.yaml)           images compose.yaml runs and the last FROM of each Dockerfile
+#
+# Dependabot alerts (repo settings) also cover these and GitHub Actions, and open fix PRs.
+#
+# Use from another repo, e.g. .github/workflows/security-audit.yml:
+#   on:
+#     schedule:
+#       - cron: "0 6 * * *"
+#     workflow_dispatch:
+#   permissions:
+#     contents: read
+#     issues: write
+#   jobs:
+#     audit:
+#       uses: aret-app/aret-infra/.github/workflows/security-audit.yml@main
+
+name: Security audit
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  # Official image, pinned: https://github.com/aquasecurity/trivy/releases
+  TRIVY_IMAGE: aquasec/trivy:0.77.0
+  # Official image, pinned: https://github.com/google/osv-scanner/releases
+  OSV_IMAGE: ghcr.io/google/osv-scanner:v2.7.1
+  TITLE: "Security audit: known vulnerabilities on main"
+
+jobs:
+  audit:
+    name: audit
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Rust advisories (cargo-deny)
+        id: rust
+        if: hashFiles('Cargo.lock') != ''
+        continue-on-error: true
+        run: |
+          rustup toolchain install
+          cargo install --locked cargo-deny --quiet
+          set -o pipefail
+          cargo deny --color never check advisories 2>&1 | tee rust.txt
+
+      - name: Dart packages (OSV-Scanner)
+        id: dart
+        if: hashFiles('pubspec.lock') != ''
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          docker run --rm -v "$PWD:/src:ro" "$OSV_IMAGE" scan source --lockfile /src/pubspec.lock 2>&1 | tee dart.txt
+
+      - name: Container images (Trivy)
+        id: images
+        if: hashFiles('compose.yaml') != ''
+        continue-on-error: true
+        run: |
+          # Third-party images compose.yaml runs (ours are distroless, their Rust is checked above)
+          # and the image each Dockerfile ships (its last FROM)
+          {
+            grep -hE '^[[:space:]]+image:' compose.yaml | sed -E 's/^[[:space:]]+image:[[:space:]]*//; s/[[:space:]]*#.*$//' | grep -v '^aret-'
+            for file in $(git ls-files '*Dockerfile'); do grep -E '^FROM' "$file" | tail -1 | awk '{print $2}'; done
+          } | sort -u > images.list
+          echo "Images:"; cat images.list
+          failed=0
+          for image in $(cat images.list); do
+            echo "== $image" >> images.txt
+            docker run --rm -v "$HOME/.cache/trivy:/root/.cache/trivy" "$TRIVY_IMAGE" image --quiet \
+              --db-repository mirror.gcr.io/aquasec/trivy-db,ghcr.io/aquasecurity/trivy-db \
+              --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+              --format table "$image" >> images.txt 2>&1 || failed=1
+          done
+          cat images.txt
+          exit "$failed"
+
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUST: ${{ steps.rust.outcome }}
+          DART: ${{ steps.dart.outcome }}
+          IMAGES: ${{ steps.images.outcome }}
+        run: |
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          gh label create security --color B60205 --description "Found by the daily security audit" 2>/dev/null || true
+          open=$(gh issue list --state open --label security --search "\"$TITLE\" in:title" --json number -q '.[0].number // empty')
+          if [[ "$RUST" != failure && "$DART" != failure && "$IMAGES" != failure ]]; then
+            if [[ -n "$open" ]]; then gh issue close "$open" --comment "Nothing found any more: $run"; fi
+            echo "Nothing found."
+            exit 0
+          fi
+          section() {   # section <title> <file>: the findings, trimmed to fit an issue
+            echo "### $1"
+            echo '```'
+            grep -vE '^\s*$' "$2" | head -c 25000
+            echo '```'
+          }
+          {
+            echo "The daily audit found known vulnerabilities in what \`main\` ships. Update what it names (or, if it doesn't apply to us, record why in \`deny.toml\` / here), then run **Security audit** again by hand: this issue closes by itself when nothing is found."
+            echo
+            if [[ "$RUST" == failure ]]; then section "Rust crates (cargo-deny)" rust.txt; fi
+            if [[ "$DART" == failure ]]; then section "Dart packages (OSV-Scanner)" dart.txt; fi
+            if [[ "$IMAGES" == failure ]]; then section "Container images (Trivy: HIGH/CRITICAL with a fix)" images.txt; fi
+          } > findings.md
+          { cat findings.md; echo; echo "Latest audit: $run"; } > body.md
+          if [[ -z "$open" ]]; then
+            gh issue create --title "$TITLE" --label security --body-file body.md
+          else
+            # Only a change of findings notifies anyone; otherwise just the latest run's link
+            before=$(gh issue view "$open" --json body -q .body | sed '/^Latest audit: /d')
+            gh issue edit "$open" --body-file body.md
+            if [[ "$before" != "$(cat findings.md)" ]]; then
+              gh issue comment "$open" --body "The findings changed: $run"
+            fi
+          fi
+          exit 1   # red in Actions too

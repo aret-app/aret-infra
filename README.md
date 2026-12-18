@@ -45,6 +45,13 @@ Check names appear as `rust / fmt`, `rust / clippy`, `rust / test`, `rust / carg
 
 Dependabot keeps the actions used here up to date ([`.github/dependabot.yml`](.github/dependabot.yml)).
 
+## Security audit
+[`.github/workflows/security-audit.yml`](.github/workflows/security-audit.yml): a daily check of what each
+repo's `main` ships against vulnerability databases: Rust crates (cargo-deny: RustSec, yanked), Dart
+packages (OSV-Scanner) and the container images `compose.yaml` runs (Trivy, HIGH/CRITICAL with a fix). It
+keeps **one issue** labelled `security` open while anything is found, comments when the findings change,
+and closes it when an audit finds nothing. Dependabot alerts and security-fix PRs are on for every repo.
+
 ## Server hardening
 [`server/harden.sh`](server/harden.sh): run **once** on a new Aret server (Debian 13 or Ubuntu 24.04),
 as root, after adding your SSH key: `sudo bash server/harden.sh <your-user>`. Safe to run again.
