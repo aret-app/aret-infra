@@ -1,6 +1,9 @@
 # Reusable multi-architecture container image build — aret-infra#1.
-# Builds natively on GitHub's x86 (amd64) and ARM (arm64) runners, free for public repos,
-# instead of slow emulation. With `push: true`, pushes one multi-arch image to
+# Builds for the CPU architectures of the servers that pull it, natively on GitHub's x86 (amd64) and
+# ARM (arm64) runners, free for public repos, instead of slow emulation. Default amd64 only (the
+# production server); the organization variable SERVER_ARCHITECTURES (JSON, e.g. ["arm64"] or
+# ["amd64", "arm64"]) changes it for every repo when a server changes. Developers' machines build
+# their own images locally and never pull these. With `push: true`, pushes one multi-arch image to
 # ghcr.io/<owner>/<image> tagged `sha-<commit>`, plus `latest` on the default branch or `pr-<number>`
 # for a pull request (to try it on a test machine). Without push, it only checks that the image
 # builds. After each push, older images are deleted: the newest 3 tagged ones are kept (`latest` and
@@ -14,6 +17,7 @@
 #         image: aret-tracks
 #         build-args: SERVICE=aret-tracks
 #         push: ${{ github.event_name == 'push' }}
+#         architectures: ${{ vars.SERVER_ARCHITECTURES }}
 
 name: Container image
 
@@ -39,6 +43,11 @@ on:
         required: false
         type: boolean
         default: false
+      architectures:
+        description: CPU architectures to build, as JSON (e.g. ["amd64", "arm64"]); empty means ["amd64"]
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -50,12 +59,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
+        arch: ${{ fromJSON(inputs.architectures || '["amd64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v7
 
