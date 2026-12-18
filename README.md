@@ -73,6 +73,28 @@ This repository is public, so the issue gives only **counts** per image and for 
 never which packages are vulnerable: those stay in the report on the server. When the token expires the
 issue stops updating: make a new one the same way.
 
+## Image updates
+The service images on ghcr.io are private, and GitHub's free plan allows **1 GB of package downloads a
+month**. [`server/update-images.sh`](server/update-images.sh) updates a server's services downloading only
+what changed:
+
+```bash
+sudo server/update-images.sh --dry-run ~/aret-backend   # what an update would download, nothing pulled
+sudo server/update-images.sh ~/aret-backend             # pull the changed images, restart only their services
+```
+
+It asks the registry for each image's digest (a few KB), skips the ones the server already has, counts the
+layers a pull really downloads for this CPU, and keeps a monthly total in `/var/lib/aret/ghcr-<YYYY-MM>`
+(warning past 800 MB). Third-party images (Docker Hub and others) don't count.
+
+The token: GitHub → Settings → Developer settings → **Tokens (classic)** → *Generate new token*, scope
+**`read:packages` only** (the registry doesn't take fine-grained tokens), expiry 1 year. Type it in on the
+server (not shown, not in the shell history):
+```bash
+sudo bash -c 'umask 077; mkdir -p /etc/aret; read -rsp "Token: " t; echo; printf %s "$t" > /etc/aret/ghcr-token'
+```
+Docker's login is made in a throwaway folder for the pulls only, so no credential stays in Docker's config.
+
 ## Server hardening
 [`server/harden.sh`](server/harden.sh): run **once** on a new Aret server (Debian 13 or Ubuntu 24.04),
 as root, after adding your SSH key: `sudo bash server/harden.sh <your-user>`. Safe to run again.
