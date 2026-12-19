@@ -5,5 +5,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # New versions wait a week: malicious releases are usually caught by then (security
+    # updates don't wait)
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "chore(ci)"

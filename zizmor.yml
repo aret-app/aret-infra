@@ -1,0 +1,11 @@
+# zizmor (aret-infra .github/workflows/actions-security.yml): our own shared workflows (aret-app/*)
+# may stay on @main, protected by aret-infra's branch rules; every other action is pinned to a commit.
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        "aret-app/*": ref-pin
+        "*": hash-pin
+  # check-actions.yml runs this repo's own actions-security.yml with GitHub's documented `./` form
+  self-repository:
+    disable: true
