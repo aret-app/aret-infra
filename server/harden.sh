@@ -13,6 +13,8 @@
 # - 2 GB of swap, if the server has none: a memory peak (places-svc building the trail network of
 #   all of Italy on 4 GB) then slows things down instead of Linux killing Postgres. Swappiness 10:
 #   used only under pressure.
+# - Automatic deploys (server/auto-deploy.sh, every 15 minutes): what is merged on main reaches the
+#   server by itself, pulled by the server (GitHub holds no key to it); README, "Deploys".
 # - A weekly refresh (server/refresh-images.sh, Sunday 03:30) of the images the server builds itself
 #   (Postgres, NATS, Mailpit, Valhalla) with their distribution's latest security fixes, for the
 #   aret-backend clone in /opt/aret-backend.
@@ -95,6 +97,37 @@ else
 fi
 echo 'vm.swappiness = 10' > /etc/sysctl.d/90-aret-swap.conf
 sysctl -q -p /etc/sysctl.d/90-aret-swap.conf
+
+echo "==> Automatic deploys: aret-deploy.timer (every 15 minutes)"
+install -m 755 "$(dirname "$0")/auto-deploy.sh" /usr/local/sbin/aret-deploy
+cat > /etc/systemd/system/aret-deploy.service <<'UNIT'
+# server/harden.sh (aret-infra)
+[Unit]
+Description=Aret: deploy what is merged on main (repositories, configuration, changed images)
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+ConditionPathExists=/opt/aret-backend/compose.yaml
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/aret-deploy /opt/aret-backend
+UNIT
+cat > /etc/systemd/system/aret-deploy.timer <<'UNIT'
+# server/harden.sh (aret-infra)
+[Unit]
+Description=Aret deploy every 15 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+RandomizedDelaySec=1min
+
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now aret-deploy.timer
 
 echo "==> Weekly image refresh: aret-refresh-images.timer (Sunday 03:30)"
 install -m 755 "$(dirname "$0")/refresh-images.sh" /usr/local/sbin/aret-refresh-images
