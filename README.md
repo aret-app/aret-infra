@@ -95,6 +95,27 @@ sudo bash -c 'umask 077; mkdir -p /etc/aret; read -rsp "Token: " t; echo; printf
 ```
 Docker's login is made in a throwaway folder for the pulls only, so no credential stays in Docker's config.
 
+## Deploys
+Production updates itself: [`server/auto-deploy.sh`](server/auto-deploy.sh), installed by `harden.sh` with a
+timer, runs **every 15 minutes**. It's a pull: the server fetches from GitHub, and GitHub holds no key to the
+server.
+1. aret-infra and aret-backend fast-forward to `main` (`git pull --ff-only`). A local change on the server
+   stops the deploy there, and nothing else is touched.
+2. The server scripts in `/usr/local/sbin` are refreshed from aret-infra. Changed systemd units still need
+   `harden.sh` again.
+3. If the compose configuration changed (compose files, `.env`), `docker compose up -d` applies it.
+4. [`update-images.sh`](server/update-images.sh) pulls the images that changed, downloading only new layers,
+   and restarts only their services. Migrations run when a service restarts.
+
+A merge reaches production about 20 minutes later: CI publishes the images (~5 min), then the next deploy
+picks them up.
+- **A failure** leaves the stack running as it was. With the issues token (see "Server scan") it opens the
+  issue *Deploy failed: production*, which names only the failed step, and closes it after the next good
+  deploy.
+- **Log:** `sudo journalctl -u aret-deploy`.
+- **Deploy now:** `sudo systemctl start aret-deploy`.
+- **Pause deploys:** `sudo systemctl stop aret-deploy.timer`, and `start` to resume.
+
 ## Image refresh
 The images an Aret server builds itself (aret-backend `compose.prod.yaml`: Postgres, NATS, Mailpit, Valhalla)
 only add their distribution's packages to an official image. [`server/refresh-images.sh`](server/refresh-images.sh),
