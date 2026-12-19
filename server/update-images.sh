@@ -96,13 +96,14 @@ trap 'rm -rf "$config"' EXIT
 mkdir -p "$(dirname "$TALLY")"
 echo $(( month + total )) > "$TALLY"
 
-# Restart only the services whose image changed
+# Restart only the services whose image changed. Their dependencies come up too if they aren't
+# running (a first start: Kratos's migration needs Postgres); running, unchanged ones are left alone.
 services=()
 for image in "${changed[@]}"; do
   while read -r service; do services+=("$service"); done < <(docker compose config --format json |
     jq -r --arg image "$image" '.services | to_entries[] | select(.value.image == $image) | .key')
 done
 if (( ${#services[@]} )); then
-  docker compose up -d --no-deps "${services[@]}"
+  docker compose up -d "${services[@]}"
   echo "update-images: restarted ${services[*]}"
 fi
