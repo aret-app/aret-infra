@@ -1,0 +1,16 @@
+# aret-infra's own GitHub Actions setup checked with zizmor, by the shared workflow it offers
+name: Actions security
+
+on:
+  pull_request:
+    paths: [".github/**", "zizmor.yml"]
+  push:
+    branches: [main]
+    paths: [".github/**", "zizmor.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  zizmor:
+    uses: ./.github/workflows/actions-security.yml
