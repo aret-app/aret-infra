@@ -161,8 +161,10 @@ themselves.
   `ForceCommand rrsync -ro`): no shell, no other files, no forwarding. The server holds no key to the NAS.
 
 **Set up once.**
-1. On the admin's computer, make the key pair: `age-keygen -o aret-backup.key`. Save the file's whole
-   content in the password manager, then delete the file. The `# public key: age1…` line is the public key.
+1. On the admin's computer, make a **classic** key pair: `age-keygen -pq=false -o aret-backup.key`. age 1.4
+   makes post-quantum keys (`age1pq1…`) by default, which Debian 13's age 1.2 can't read ("malformed
+   recipient"); switch to one when the server has age ≥ 1.3. Save the file's whole content in the password
+   manager, then delete the file. The `# public key: age1…` line (62 characters) is the public key.
 2. On the server: `echo 'age1…' | sudo tee /etc/aret/backup-recipients`, then
    `sudo systemctl start aret-backup` and `journalctl -u aret-backup` to see the first backup.
 3. On the storing machine: `ssh-keygen -t ed25519 -N '' -f ~/.ssh/aret-backup`, then put its `.pub` line in
