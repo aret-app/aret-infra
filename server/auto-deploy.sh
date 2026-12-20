@@ -59,7 +59,7 @@ deploy() {
   fi
 
   step="update the images"
-  "$INFRA/server/update-images.sh" "$folder" || return 1
+  bash "$INFRA/server/update-images.sh" "$folder" || return 1
 }
 
 api() {   # api <method> <path> [json]
