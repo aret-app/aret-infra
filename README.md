@@ -145,8 +145,8 @@ Docker publishes ports **past** ufw: keep every port in `compose.yaml` bound to 
 
 ## Backups
 Every night at 02:30 [`server/backup.sh`](server/backup.sh) (`aret-backup.timer`, installed by `harden.sh`)
-saves what can't be rebuilt: the whole database (accounts, tracks, identity-svc; `pg_dumpall`, checked to be
-complete), `.env`, the login-signing keys (`dev/secrets`) and the server's own untracked files
+saves what can't be rebuilt: every database (accounts, tracks, identity-svc, Kratos; one dump per database, checked to be
+complete; not the places catalogue, which places-svc reloads), `.env`, the login-signing keys (`dev/secrets`) and the server's own untracked files
 (`.git/info/exclude`). The maps, catalogue, weather cache, routing graph and monitoring history come back by
 themselves.
 
@@ -188,7 +188,8 @@ zcat aret/postgres.sql.gz | docker compose exec -T postgres psql -U postgres -q 
 docker compose up -d
 ```
 
-`role "postgres" already exists` is the one expected error. Try a restore now and then: a backup nobody has
+`role "postgres" already exists` is the one expected error. The places catalogue isn't in the backup (it would be
+~200 MB a night): places-svc loads it again from aret-maps when it starts, which takes a few minutes. Try a restore now and then: a backup nobody has
 restored isn't known to work.
 
 ## Maps

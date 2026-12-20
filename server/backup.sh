@@ -6,8 +6,8 @@
 #   sudo server/backup.sh <aret-backend folder> [backup folder] [nights to keep here]
 #
 # Saves what can't be rebuilt, as one file aret-<date>.tar.age:
-# - the whole database (pg_dumpall: accounts and their Kratos sessions, tracks, identity-svc),
-#   gzipped and checked to be complete;
+# - every database (accounts and their Kratos sessions, tracks, identity-svc; not the places
+#   catalogue's rows, which places-svc reloads), gzipped and checked to be complete;
 # - the secrets: .env (database passwords, Kratos secrets) and dev/secrets (the login-signing keys);
 # - the files git ignores on purpose in .git/info/exclude (a server's own overrides).
 # Not saved, because they come back by themselves: the maps and catalogue, the weather cache, the
@@ -36,10 +36,27 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/aret"
 
-# The database: one consistent snapshot of every database, read while the stack runs
-docker compose exec -T postgres pg_dumpall -U postgres | gzip > "$work/aret/postgres.sql.gz"
+# The database, read while the stack runs: the roles, then each database (one consistent snapshot
+# each), recreated on restore. Without the places catalogue's rows (~200 MB compressed for Italy):
+# places-svc loads them again from aret-maps when its `catalogue` table is empty.
+psql() { docker compose exec -T postgres psql -U postgres -X -At "$@"; }
+dump() {
+  docker compose exec -T postgres pg_dumpall -U postgres --globals-only
+  local dbs db
+  # A failure here must stop the backup: inside `for … in $(…)` it would go unnoticed
+  dbs="$(psql -c "SELECT datname FROM pg_database
+                  WHERE datallowconn AND NOT datistemplate AND datname <> 'postgres'")"
+  [[ -n "$dbs" ]] || { echo "no database to back up" >&2; return 1; }
+  for db in $dbs; do
+    docker compose exec -T postgres pg_dump -U postgres --create --clean --if-exists \
+      --exclude-table-data=places.places --exclude-table-data=places.routes \
+      --exclude-table-data=places.catalogue "$db"
+  done
+  echo "-- Aret backup: every database dumped"
+}
+dump | gzip > "$work/aret/postgres.sql.gz"
 gzip -t "$work/aret/postgres.sql.gz" || fail "the database dump is not valid gzip"
-zcat "$work/aret/postgres.sql.gz" | tail -n 5 | grep -q "PostgreSQL database cluster dump complete" ||
+zcat "$work/aret/postgres.sql.gz" | tail -n 1 | grep -q "Aret backup: every database dumped" ||
   fail "the database dump is incomplete"
 
 # The secrets, and the server's own untracked files
