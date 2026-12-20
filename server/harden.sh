@@ -20,6 +20,9 @@
 #   aret-backend clone in /opt/aret-backend.
 # - A weekly security scan (server/trivy-scan.sh, Sunday 04:00) of the running images and the
 #   server's packages; README, "Server scan" for its GitHub issue.
+# - An encrypted nightly backup (server/backup.sh, 02:30) to /var/backups/aret, and the account
+#   `aret-backup` that another machine (e.g. a home NAS) uses to fetch it: read-only rsync of that
+#   folder, nothing else. README, "Backups".
 #
 # Docker publishes ports past ufw: keep every port in compose.yaml on 127.0.0.1, as it is.
 # Safe to run again.
@@ -40,7 +43,7 @@ fi
 
 echo "==> Packages"
 apt-get update -q
-DEBIAN_FRONTEND=noninteractive apt-get install -y -q ufw unattended-upgrades jq curl
+DEBIAN_FRONTEND=noninteractive apt-get install -y -q ufw unattended-upgrades jq curl age rsync
 
 echo "==> Firewall: deny incoming, SSH rate-limited"
 ufw default deny incoming
@@ -55,8 +58,21 @@ PermitRootLogin no
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PubkeyAuthentication yes
-AllowUsers $user
+AllowUsers $user aret-backup
+
+# The backup puller: its key (README, "Backups") may only read /var/backups/aret over rsync
+Match User aret-backup
+  AuthorizedKeysFile /etc/ssh/aret-backup.keys
+  ForceCommand /usr/bin/rrsync -ro /var/backups/aret
+  AllowTcpForwarding no
+  AllowAgentForwarding no
+  X11Forwarding no
+  PermitTTY no
 EOF
+id aret-backup >/dev/null 2>&1 ||
+  useradd --system --user-group --home-dir /nonexistent --no-create-home --shell /bin/sh aret-backup
+install -d -o root -g aret-backup -m 750 /var/backups/aret
+[[ -e /etc/ssh/aret-backup.keys ]] || install -o root -g root -m 644 /dev/null /etc/ssh/aret-backup.keys
 sshd -t
 systemctl reload ssh
 
@@ -191,6 +207,38 @@ UNIT
 systemctl daemon-reload
 systemctl enable --now aret-trivy-scan.timer
 [[ -s /etc/aret/github-issues-token ]] || echo "    No GitHub token yet: reports stay in /var/log/aret/trivy.txt (README, \"Server scan\")"
+
+echo "==> Nightly encrypted backup: aret-backup.timer (02:30)"
+install -m 755 "$(dirname "$0")/backup.sh" /usr/local/sbin/aret-backup
+cat > /etc/systemd/system/aret-backup.service <<'UNIT'
+# server/harden.sh (aret-infra)
+[Unit]
+Description=Aret: encrypted backup of the database and secrets, fetched by the backup puller
+After=docker.service
+Requires=docker.service
+ConditionPathExists=/opt/aret-backend/compose.yaml
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/aret-backup /opt/aret-backend
+Nice=10
+UNIT
+cat > /etc/systemd/system/aret-backup.timer <<'UNIT'
+# server/harden.sh (aret-infra)
+[Unit]
+Description=Nightly Aret backup
+
+[Timer]
+OnCalendar=*-*-* 02:30
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now aret-backup.timer
+[[ -s /etc/aret/backup-recipients ]] ||
+  echo "    No public key in /etc/aret/backup-recipients yet: backups fail until there is (README, \"Backups\")"
 
 echo
 echo "Done. Before closing this session, check from another terminal that you can still log in:"

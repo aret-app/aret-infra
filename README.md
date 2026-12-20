@@ -144,51 +144,50 @@ as root, after adding your SSH key: `sudo bash server/harden.sh <your-user>`. Sa
 Docker publishes ports **past** ufw: keep every port in `compose.yaml` bound to `127.0.0.1`, as it is.
 
 ## Backups
-[`server/backup.sh`](server/backup.sh) saves what can't be rebuilt: the whole database (accounts, tracks,
-identity-svc; `pg_dumpall`, gzipped, checked to be complete), `.env`, the login-signing keys
-(`dev/secrets`) and the server's own untracked files (`.git/info/exclude`). The catalogue, weather cache,
-routing graph and monitoring history come back by themselves. It keeps the newest 14 nights.
+Every night at 02:30 [`server/backup.sh`](server/backup.sh) (`aret-backup.timer`, installed by `harden.sh`)
+saves what can't be rebuilt: the whole database (accounts, tracks, identity-svc; `pg_dumpall`, checked to be
+complete), `.env`, the login-signing keys (`dev/secrets`) and the server's own untracked files
+(`.git/info/exclude`). The maps, catalogue, weather cache, routing graph and monitoring history come back by
+themselves.
 
-The backups must go to **another disk** than the data. Create the marker once, on that disk: the script
-refuses to run without it, so an unmounted disk never sends a backup onto the system disk.
+- **Encrypted on the server** with [age](https://age-encryption.org) to the public key in
+  `/etc/aret/backup-recipients`: one file `/var/backups/aret/aret-<date>.tar.age`, the last 3 nights kept.
+- **Kept on another machine** (e.g. a home NAS), which fetches them with
+  [`server/backup-pull.sh`](server/backup-pull.sh) and keeps **14 nights**. A deleted account is gone from
+  the backups 14 days later (ADR-0020).
+- **The private key is offline** (the admin's password manager). Neither the server nor the machine
+  storing the backups can read them: a stolen NAS leaks nothing.
+- The puller logs in as `aret-backup`, which may only **read `/var/backups/aret` over rsync** (sshd
+  `ForceCommand rrsync -ro`): no shell, no other files, no forwarding. The server holds no key to the NAS.
 
-```bash
-sudo install -d -o <user> -m 700 /srv/backup/aret && touch /srv/backup/aret/.aret-backup
-```
+**Set up once.**
+1. On the admin's computer, make the key pair: `age-keygen -o aret-backup.key`. Save the file's whole
+   content in the password manager, then delete the file. The `# public key: age1…` line is the public key.
+2. On the server: `echo 'age1…' | sudo tee /etc/aret/backup-recipients`, then
+   `sudo systemctl start aret-backup` and `journalctl -u aret-backup` to see the first backup.
+3. On the storing machine: `ssh-keygen -t ed25519 -N '' -f ~/.ssh/aret-backup`, then put its `.pub` line in
+   the server's `/etc/ssh/aret-backup.keys` (`sudo tee -a`).
+4. Run nightly on the storing machine, after 02:30 (e.g. 05:00), and let its scheduler report failures:
 
-Every night at 03:30, as the user that runs the stack (`/etc/systemd/system/aret-backup.service` and
-`.timer`):
+   ```bash
+   backup-pull.sh ~/.ssh/aret-backup aret-backup@<server> /volume1/backup/aret
+   ```
 
-```ini
-[Unit]
-Description=Aret backup
-RequiresMountsFor=/srv/backup
-[Service]
-Type=oneshot
-User=<user>
-ExecStart=/home/<user>/aret-infra/server/backup.sh /home/<user>/aret-backend /srv/backup/aret
-```
-```ini
-[Unit]
-Description=Aret backup, nightly
-[Timer]
-OnCalendar=*-*-* 03:30
-Persistent=true
-[Install]
-WantedBy=timers.target
-```
-Then `sudo systemctl enable --now aret-backup.timer`. A missed night (machine off) runs at the next
-start; `journalctl -u aret-backup` shows every run.
+   It fails when nothing was fetched or the newest backup is over 2 days old: the server stopped making them.
+   The machine's own settings stay off GitHub.
 
-**Restore**, on a new machine with the stack's files: put back `.env` (from `files/env`) and
-`dev/secrets` (`tar -xzf files/secrets.tgz`), start the database alone, load the dump, then the rest.
-`role "postgres" already exists` is the one expected error.
+**Restore**, on a machine with the stack's files and the private key:
 
 ```bash
+age -d -i aret-backup.key aret-YYYY-MM-DD.tar.age | tar -xf -   # → aret/
+cp aret/env .env && tar -xzf aret/secrets.tgz                   # dev/secrets
 docker compose up -d postgres
-zcat aret-YYYY-MM-DD/postgres.sql.gz | docker compose exec -T postgres psql -U postgres -q -f -
+zcat aret/postgres.sql.gz | docker compose exec -T postgres psql -U postgres -q -f -
 docker compose up -d
 ```
+
+`role "postgres" already exists` is the one expected error. Try a restore now and then: a backup nobody has
+restored isn't known to work.
 
 ## Maps
 [`server/fetch-maps.sh`](server/fetch-maps.sh) `<maps folder>` downloads aret-maps' newest releases (built on
