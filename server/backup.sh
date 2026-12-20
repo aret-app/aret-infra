@@ -23,6 +23,8 @@ backup_dir="${2:-/var/backups/aret}"
 keep="${3:-3}"
 RECIPIENTS="${ARET_BACKUP_RECIPIENTS:-/etc/aret/backup-recipients}"
 fail() { echo "backup failed: $*" >&2; exit 1; }
+# Any other failing command (set -e) still says where, instead of exiting silently
+trap 'echo "backup failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 
 [[ -s "$RECIPIENTS" ]] || fail "no public key in $RECIPIENTS (README, \"Backups\")"
 [[ "$keep" =~ ^[1-9][0-9]*$ ]] || fail "nights to keep must be a positive number, not $keep"
@@ -44,7 +46,8 @@ zcat "$work/aret/postgres.sql.gz" | tail -n 5 | grep -q "PostgreSQL database clu
 cp .env "$work/aret/env"
 tar -czf "$work/aret/secrets.tgz" dev/secrets
 if [[ -f .git/info/exclude ]]; then
-  grep -v '^\s*\(#\|$\)' .git/info/exclude | while read -r path; do
+  # grep finds nothing (exit 1) when the file holds only comments: not an error
+  { grep -v '^\s*\(#\|$\)' .git/info/exclude || true; } | while read -r path; do
     if [[ -e "$path" ]]; then tar -rf "$work/aret/excluded.tar" "$path"; fi
   done
 fi
