@@ -42,6 +42,7 @@ deploy() {
   install -C -m 755 "$INFRA/server/auto-deploy.sh" "$SBIN/aret-deploy" || return 1
   install -C -m 755 "$INFRA/server/refresh-images.sh" "$SBIN/aret-refresh-images" || return 1
   install -C -m 755 "$INFRA/server/trivy-scan.sh" "$SBIN/aret-trivy-scan" || return 1
+  install -C -m 755 "$INFRA/server/backup.sh" "$SBIN/aret-backup" || return 1
 
   step="update aret-backend"
   git -C "$folder" pull --ff-only --quiet || return 1

@@ -1,58 +1,64 @@
 #!/usr/bin/env bash
-# Backup of an Aret server, nightly by a systemd timer (README, "Backups"):
+# Encrypted nightly backup of an Aret server, run as root by the systemd timer server/harden.sh installs
+# (aret-backup.timer, 02:30). Another machine (e.g. a home NAS, server/backup-pull.sh) fetches the files
+# over SSH: the server is not where backups are kept (README, "Backups").
 #
-#   server/backup.sh <aret-backend folder> <backup folder> [nights to keep, default 14]
+#   sudo server/backup.sh <aret-backend folder> [backup folder] [nights to keep here]
 #
-# Saves what can't be rebuilt:
+# Saves what can't be rebuilt, as one file aret-<date>.tar.age:
 # - the whole database (pg_dumpall: accounts and their Kratos sessions, tracks, identity-svc),
 #   gzipped and checked to be complete;
 # - the secrets: .env (database passwords, Kratos secrets) and dev/secrets (the login-signing keys);
 # - the files git ignores on purpose in .git/info/exclude (a server's own overrides).
-# Not saved, because they come back by themselves: the places catalogue, the weather cache, the
+# Not saved, because they come back by themselves: the maps and catalogue, the weather cache, the
 # routing graph, the monitoring history.
 #
-# The backup folder must be on another disk than the data, and contain a file named
-# `.aret-backup` (created once by hand): without it the disk isn't mounted, and the backup would
-# land on the system disk instead. The backups hold emails, password hashes and secrets, so they
-# are readable by their owner only.
+# Encrypted with age (https://age-encryption.org) to the public keys in /etc/aret/backup-recipients.
+# The private key is kept offline by the admin: neither this server nor the machine that stores the
+# backups can read them. Only the last few nights stay here (default 3), for the puller to fetch.
 set -euo pipefail
 
-source_dir="${1:?usage: backup.sh <aret-backend folder> <backup folder> [nights to keep]}"
-backup_dir="${2:?usage: backup.sh <aret-backend folder> <backup folder> [nights to keep]}"
-keep="${3:-14}"
+source_dir="${1:?usage: backup.sh <aret-backend folder> [backup folder] [nights to keep here]}"
+backup_dir="${2:-/var/backups/aret}"
+keep="${3:-3}"
+RECIPIENTS="${ARET_BACKUP_RECIPIENTS:-/etc/aret/backup-recipients}"
 fail() { echo "backup failed: $*" >&2; exit 1; }
 
-[[ -e "$backup_dir/.aret-backup" ]] ||
-  fail "$backup_dir/.aret-backup is missing: is the backup disk mounted?"
+[[ -s "$RECIPIENTS" ]] || fail "no public key in $RECIPIENTS (README, \"Backups\")"
 [[ "$keep" =~ ^[1-9][0-9]*$ ]] || fail "nights to keep must be a positive number, not $keep"
 umask 077
 cd "$source_dir"
 
-name="aret-$(date +%F)"
-work="$(mktemp -d "$backup_dir/.partial-XXXXXX")"
+name="aret-$(date +%F).tar.age"
+work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+mkdir "$work/aret"
 
 # The database: one consistent snapshot of every database, read while the stack runs
-docker compose exec -T postgres pg_dumpall -U postgres | gzip > "$work/postgres.sql.gz"
-gzip -t "$work/postgres.sql.gz" || fail "the database dump is not valid gzip"
-zcat "$work/postgres.sql.gz" | tail -n 5 | grep -q "PostgreSQL database cluster dump complete" ||
+docker compose exec -T postgres pg_dumpall -U postgres | gzip > "$work/aret/postgres.sql.gz"
+gzip -t "$work/aret/postgres.sql.gz" || fail "the database dump is not valid gzip"
+zcat "$work/aret/postgres.sql.gz" | tail -n 5 | grep -q "PostgreSQL database cluster dump complete" ||
   fail "the database dump is incomplete"
 
 # The secrets, and the server's own untracked files
-mkdir "$work/files"
-cp .env "$work/files/env"
-tar -czf "$work/files/secrets.tgz" dev/secrets
+cp .env "$work/aret/env"
+tar -czf "$work/aret/secrets.tgz" dev/secrets
 if [[ -f .git/info/exclude ]]; then
   grep -v '^\s*\(#\|$\)' .git/info/exclude | while read -r path; do
-    if [[ -e "$path" ]]; then tar -rf "$work/files/excluded.tar" "$path"; fi
+    if [[ -e "$path" ]]; then tar -rf "$work/aret/excluded.tar" "$path"; fi
   done
 fi
 
-# Done: the new backup replaces today's earlier one, if any, then only the newest `keep` stay
-rm -rf "${backup_dir:?}/$name"
-mv "$work" "$backup_dir/$name"
-trap - EXIT
-find "$backup_dir" -maxdepth 1 -name 'aret-????-??-??' -type d | sort | head -n "-$keep" |
-  xargs -r rm -rf
-echo "backup $backup_dir/$name: $(du -sh "$backup_dir/$name" | cut -f1)," \
-  "$(find "$backup_dir" -maxdepth 1 -name 'aret-????-??-??' -type d | wc -l) kept"
+# One encrypted file; written under a temporary name so the puller never fetches half of it
+mkdir -p "$backup_dir"
+tar -C "$work" -cf - aret | age -R "$RECIPIENTS" -o "$backup_dir/.$name.partial"
+mv "$backup_dir/.$name.partial" "$backup_dir/$name"
+# The puller's account reads them (group), nobody else; they are encrypted anyway
+if getent group aret-backup >/dev/null; then
+  chgrp aret-backup "$backup_dir/$name" && chmod 640 "$backup_dir/$name"
+fi
+
+# Only the newest `keep` stay here
+find "$backup_dir" -maxdepth 1 -name 'aret-????-??-??.tar.age' | sort -r | tail -n "+$((keep + 1))" | xargs -r rm -f
+echo "backup $backup_dir/$name: $(du -h "$backup_dir/$name" | cut -f1)," \
+  "$(find "$backup_dir" -maxdepth 1 -name 'aret-????-??-??.tar.age' | wc -l) kept here"
