@@ -197,5 +197,10 @@ restored isn't known to work.
 GitHub; nothing is built on a server): `italy-*` monthly (basemap, Valhalla's graph and its `admins.sqlite`,
 ~4 GB) and `routes-*` weekly (route and relief tiles, the catalogue). Files that already match a release's
 `SHA256SUMS` aren't downloaded again; everything is checked before the files in use are replaced. Already up
-to date: nothing is downloaded. Then restart what it names (aret-backend README, "Maps").
+to date: nothing is downloaded. Then restart what it names (aret-backend README, "Maps"), or pass the
+aret-backend folder as a second argument and it restarts them itself.
+
+On a server set up by `harden.sh` it runs **every night at 05:15** (`aret-fetch-maps.timer`, maps in
+`/srv/aret/maps`): GitHub starts aret-maps' scheduled publishes hours late, so a nightly check picks a new
+release up by the next morning. Services restart only when a release changed; `journalctl -u aret-fetch-maps`.
 Needs `curl` and `python3`.

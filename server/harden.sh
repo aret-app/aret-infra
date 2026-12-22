@@ -20,6 +20,8 @@
 #   aret-backend clone in /opt/aret-backend.
 # - A weekly security scan (server/trivy-scan.sh, Sunday 04:00) of the running images and the
 #   server's packages; README, "Server scan" for its GitHub issue.
+# - A nightly check for new maps (server/fetch-maps.sh, 05:15): downloads aret-maps' newer releases
+#   into /srv/aret/maps and restarts what reads them; nothing happens when they're up to date.
 # - An encrypted nightly backup (server/backup.sh, 02:30) to /var/backups/aret, and the account
 #   `aret-backup` that another machine (e.g. a home NAS) uses to fetch it: read-only rsync of that
 #   folder, nothing else. README, "Backups".
@@ -207,6 +209,40 @@ UNIT
 systemctl daemon-reload
 systemctl enable --now aret-trivy-scan.timer
 [[ -s /etc/aret/github-issues-token ]] || echo "    No GitHub token yet: reports stay in /var/log/aret/trivy.txt (README, \"Server scan\")"
+
+echo "==> Nightly maps check: aret-fetch-maps.timer (05:15)"
+install -m 755 "$(dirname "$0")/fetch-maps.sh" /usr/local/sbin/aret-fetch-maps
+cat > /etc/systemd/system/aret-fetch-maps.service <<'UNIT'
+# server/harden.sh (aret-infra)
+[Unit]
+Description=Aret: download aret-maps' newer releases and restart what reads them
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+ConditionPathExists=/opt/aret-backend/compose.yaml
+ConditionPathIsDirectory=/srv/aret/maps
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/aret-fetch-maps /srv/aret/maps /opt/aret-backend
+Nice=10
+IOSchedulingClass=idle
+UNIT
+cat > /etc/systemd/system/aret-fetch-maps.timer <<'UNIT'
+# server/harden.sh (aret-infra)
+[Unit]
+Description=Nightly check for new Aret maps (aret-maps publishes on GitHub at uneven times)
+
+[Timer]
+OnCalendar=*-*-* 05:15
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now aret-fetch-maps.timer
 
 echo "==> Nightly encrypted backup: aret-backup.timer (02:30)"
 install -m 755 "$(dirname "$0")/backup.sh" /usr/local/sbin/aret-backup

@@ -2,7 +2,10 @@
 # Downloads aret-maps' newest releases (built on GitHub; nothing is built here) into a maps folder
 # (aret-backend README, "Maps"):
 #
-#   server/fetch-maps.sh <maps folder>
+#   server/fetch-maps.sh <maps folder> [aret-backend folder]
+#
+# With the aret-backend folder (as the nightly aret-fetch-maps.timer runs it), it also restarts the
+# services that read what changed; without it, it only names them.
 #
 #   italy-*  (monthly)  italy.pmtiles                     the basemap
 #                       routing/valhalla_tiles.tar        Valhalla's routing graph
@@ -18,7 +21,8 @@
 # files in use untouched. Already up to date: nothing downloaded. Afterwards restart what it names.
 set -euo pipefail
 
-maps="${1:?usage: fetch-maps.sh <maps folder>}"
+maps="${1:?usage: fetch-maps.sh <maps folder> [aret-backend folder]}"
+backend="${2:-}"
 repo="aret-app/aret-maps"
 fail() { echo "fetch-maps: $*" >&2; exit 1; }
 fetch() { curl -fL --retry 5 --retry-all-errors --retry-delay 30 --connect-timeout 30 "$@"; }
@@ -107,6 +111,12 @@ fetch_release routes routes.pmtiles version.json routes.geojson.gz places.geojso
 fetch_release terrain terrain.pmtiles
 
 if (( ${#restart[@]} )); then
-  echo "fetch-maps: $(du -sh "$maps" --exclude='.download-*' | cut -f1) in $maps;" \
-    "restart what reads it: docker compose restart $(printf '%s\n' "${restart[@]}" | sort -u | tr '\n' ' ')"
+  mapfile -t services < <(printf '%s\n' "${restart[@]}" | sort -u)
+  echo "fetch-maps: $(du -sh "$maps" --exclude='.download-*' | cut -f1) in $maps"
+  if [[ -n "$backend" ]]; then
+    (cd "$backend" && docker compose restart "${services[@]}")
+    echo "fetch-maps: restarted ${services[*]}"
+  else
+    echo "fetch-maps: restart what reads it: docker compose restart ${services[*]}"
+  fi
 fi
