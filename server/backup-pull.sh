@@ -6,7 +6,7 @@
 #
 # The server's `aret-backup` account only lets this key read its backup folder (rrsync, read-only): no
 # shell, no other files. The files are age-encrypted: this machine stores them without being able to
-# read them. 14 nights: a deleted account is gone from the backups 14 days later (ADR-0020, ADR-0023).
+# read them. 14 nights: a deleted account is gone from the backups 14 days later (design doc).
 set -euo pipefail
 
 key="${1:?usage: backup-pull.sh <ssh key> <aret-backup@server> <folder> [nights to keep]}"
