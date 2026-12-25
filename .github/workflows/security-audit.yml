@@ -116,7 +116,9 @@ jobs:
               failed=1
             fi
           done
-          cat images-summary.md images.txt 2>/dev/null
+          # images.txt exists only when an image has findings: a clean run must not fail here (bash -e)
+          cat images-summary.md
+          if [[ -f images.txt ]]; then cat images.txt; fi
           exit "$failed"
 
       - name: Open, update or close the issue
